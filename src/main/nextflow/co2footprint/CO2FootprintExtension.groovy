@@ -45,12 +45,19 @@ class CO2FootprintExtension extends PluginExtensionPoint {
      *
      * @param tracePath Path to the trace file
      * @param delimiter Delimiter of the trace file, default: \t
+     * @param delimiter Whether to infer missing values, default: true
      * @return A list of all task-specific trace records inferred from the trace file
      */
     // Don't make this method static or it will not work within the extension!
     @Function
-    List<TraceRecord> parseTraceFile(Path tracePath, String delimiter='\t') {
-        return TraceFileParser.parseExecutionTraceFile(tracePath, delimiter)
+    List<TraceRecord> parseTraceFile(Path tracePath, String delimiter='\t', boolean useInference=true) {
+        List<TraceRecord> traceRecords = TraceFileParser.parseTraces(tracePath, delimiter) 
+        
+        if (useInference) {            
+            traceRecords = TraceFileParser.complementTraceRecords(traceRecords)
+        }
+        
+        return traceRecords
     }
 
     /**
@@ -134,7 +141,7 @@ class CO2FootprintExtension extends PluginExtensionPoint {
      */
     static CO2RecordTree tracePostRun(Path tracePath, CO2FootprintObserver observer, WorkflowMetadata metadata, String delimiter) {
         // Parse the trace file
-        List<TraceRecord> traceRecords = TraceFileParser.parseExecutionTraceFile(tracePath, delimiter)
+        List<TraceRecord> traceRecords = TraceFileParser.parseTraces(tracePath, delimiter)
 
         // Collect CO2Records from traces & optionally write the corresponding files
         traceRecords.each { TraceRecord traceRecord ->

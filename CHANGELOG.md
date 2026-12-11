@@ -1,5 +1,6 @@
 # New
 ## Features:
+- Infer missing trace values when called from Extension / CLI
 
 ## Bug Fixes:
 - Realtime entry disappearing from trace file on 0ms time

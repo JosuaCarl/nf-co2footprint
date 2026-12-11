@@ -23,6 +23,11 @@ The plugin provides some [extension points](https://nextflow.io/docs/latest/plug
 Both modes accept the following arguments:
 
 - **delimiter**: Column separator used in the trace file. Defaults to `'\t'`.
+- **useInference**:
+  Some trace files are incomplete, but some values can be inferred .
+  Notable examples are: 'status' <- 'SUBMITTED', 'task_id' <- incrementing integer, 'name' <- 'Unknown', 'cpus' = ceil(%cpu / 100), and time inference from one another (e.g. duration = complete - submit).
+  If you do not want the plugin to try to infer missing values, set `false`. Defaults to `true`.
+
 
 #### From the command line
 The command line functionality utilizes Nextflow configs, like the regular plugin (see [parameters.md](./parameters.md)).
@@ -72,6 +77,9 @@ Parse the trace file into a list of TraceRecord instances. Accepts the [shared a
 - **delimiter**:
   Deliming character of the tabular trace file. Defaults to `'\t'`.
 
+- **useInference**:
+  Try to infer missing trace values from the information in the execution trace file. Defaults to `true`.
+
 ###### `calculateCO2`
 Calculate the emissions of a trace. Accepts the [shared arguments](#shared-arguments), plus:
 
@@ -86,3 +94,7 @@ Calculate the emissions of a trace. Accepts the [shared arguments](#shared-argum
 
 - **delimiter**:
   Delimiter that is used withing execution trace file. Defaults to `'\t'`.
+
+- **useInference**:
+  Try to infer missing trace values from the information in the execution trace file. Defaults to `true`.
+

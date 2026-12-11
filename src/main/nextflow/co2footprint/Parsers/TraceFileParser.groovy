@@ -6,6 +6,7 @@ import nextflow.co2footprint.Metrics.Duration
 import nextflow.co2footprint.Metrics.Metric
 import nextflow.trace.TraceRecord
 
+import java.math.RoundingMode
 import java.nio.file.Path
 import java.text.SimpleDateFormat
 
@@ -15,13 +16,39 @@ import java.text.SimpleDateFormat
 @Slf4j
 class TraceFileParser {
     /**
+     * Check for the right headers in the execution trace file to satisfy requirements of nf-co2footprint postRun feature.
+     * 
+     * @param headers A list of found headers.
+     * @return Check results (true/false)
+     */
+    static boolean validateExecutionTraceFile(List<String> headers) {
+        if (!headers.contains('realtime') && !(headers.contains('start') && headers.contains('complete')) ){
+            log.warn('Time-associated headers missing in parsed trace file. Please provide `realtime` or `start` && `complete`.')
+            return false
+        }
+
+        List<String> cpuHeaders = ['cpus', '%cpu', 'cpu_model']
+        cpuHeaders.each { String header ->
+            if(!headers.contains(header)){
+                log.warn("CPU header ${header} missing in parsed trace file. Please provide values to ${cpuHeaders}.")
+                return false
+            }
+        }
+        if( !(headers.contains('memory') || headers.contains('peak_rss')) ){
+            log.warn("Please provide `memory` or `peak_rss` in the parsed trace file.")
+            return false
+        }
+        return true
+    }
+    
+    /**
      * Parse the content of a Nextflow trace file in its raw and readable format.
      *
      * @param tracePath Path to the trace file
      * @param delimiter Delimiter of the trace file, default: \t
      * @return A list of all task-specific trace records inferred from the trace file
      */
-    static List<TraceRecord> parseExecutionTraceFile(Path tracePath, String delimiter='\t') {
+    static List<TraceRecord> parseTraces(Path tracePath, String delimiter='\t') {
         SimpleDateFormat dateParser = new SimpleDateFormat('yyyy-MM-dd HH:mm:ss.SSS')
         List<String> lines = tracePath.text.readLines()
         List<String> headers = lines.remove(0).split(delimiter)
@@ -86,26 +113,107 @@ class TraceFileParser {
         return traceRecords
     }
 
-    static boolean validateExecutionTraceFile(List<String> headers) {
-        List<String> taskHeaders = ['task_id', 'status', 'name', 'realtime']
-        taskHeaders.each { String header ->
-            if(!headers.contains(header)){
-                log.warn("Task-associated header ${header} missing in parsed trace file. Please provide values to ${taskHeaders}.")
-                return false
-            }
+    static Object inferTraceValue(
+            TraceRecord traceRecord,
+            String key,
+            TraceRecord previousTraceRecord,
+            Integer remainingRecursions=null
+    ){
+        // Return entry if already present
+        Object value = traceRecord.get(key)
+        if (value != null) {
+            return value
+        }
+        
+        // Check for recursion depth and prepare it
+        if (remainingRecursions != null && remainingRecursions < 1) {
+            return null
+        }
+        Closure inferTraceValueRecursion = { String recursionKey, Integer maxDepth ->
+            inferTraceValue(traceRecord, recursionKey, previousTraceRecord, remainingRecursions - 1 ?: maxDepth)
         }
 
-        List<String> cpuHeaders = ['cpus', '%cpu', 'cpu_model']
-        cpuHeaders.each { String header ->
-            if(!headers.contains(header)){
-                log.warn("CPU header ${header} missing in parsed trace file. Please provide values to ${cpuHeaders}.")
-                return false
+        value = switch (key) {
+            case 'task_id' -> {
+                previousTraceRecord?.get('task_id') + 1 ?: 0
             }
+            case 'status' -> {
+                'SUBMITTED'
+            }
+            case 'name' -> {
+                TraceRecord.NA
+            }
+            case 'submit' -> {
+                Long complete = inferTraceValueRecursion.call('complete', 2) as Long
+                Long duration = inferTraceValueRecursion.call('duration', 2) as Long
+                if (duration && complete) {
+                    complete - duration
+                }
+            }
+            case 'start' -> {
+                Long complete = inferTraceValueRecursion.call('complete', 2) as Long
+                Long realtime = inferTraceValueRecursion.call('realtime', 2) as Long
+                if (realtime && complete) {
+                    complete - realtime
+                }
+            }
+            case 'complete' -> {
+                Long start = inferTraceValueRecursion.call('start', 2) as Long
+                Long realtime = inferTraceValueRecursion.call('realtime', 2) as Long
+                if (realtime && start) {
+                    start + realtime
+                }
+
+                Long submit = inferTraceValueRecursion.call('submit', 2) as Long
+                Long duration = inferTraceValueRecursion.call('duration', 2) as Long
+                if (duration && submit) {
+                    submit + duration
+                }
+            }
+            case 'duration' -> {
+                Long submit = inferTraceValueRecursion.call('submit', 2) as Long
+                Long complete = inferTraceValueRecursion.call('complete', 2) as Long
+                if (submit && complete) {
+                    complete - submit
+                }
+            }
+            case 'realtime' -> {
+                Long start = inferTraceValueRecursion.call('start', 2) as Long
+                Long complete = inferTraceValueRecursion.call('complete', 2) as Long
+                if (start && complete) {
+                    complete - start
+                }
+            }
+            case 'cpus' -> {
+                (traceRecord?.get('%cpu') as BigDecimal / 100).setScale(0, RoundingMode.UP)
+            }
+
+            default -> null
         }
-        if( !(headers.contains('memory') || headers.contains('peak_rss')) ){
-            log.warn("Please provide `memory` or `peak_rss` in the parsed trace file.")
-            return false
+
+        return value
+    }
+    
+    static TraceRecord complementTraceRecord(TraceRecord traceRecord, TraceRecord previousTraceRecord) {
+        Map<String, Object> newTraceValues = traceRecord.FIELDS.collectEntries { String key, String type ->
+            [key, inferTraceValue(traceRecord, key, previousTraceRecord)]
         }
-        return true
+        
+        traceRecord.store.putAll(newTraceValues)
+        
+        return traceRecord
+    }
+    
+    static List<TraceRecord> complementTraceRecords(List<TraceRecord> traceRecords) {
+        List<TraceRecord> newTraceRecords = new ArrayList<>(traceRecords.size())
+        TraceRecord previousTraceRecord = null
+        for (TraceRecord oldTraceRecord : traceRecords) {
+            TraceRecord newTraceRecord = complementTraceRecord(oldTraceRecord, previousTraceRecord)
+            newTraceRecords.add(newTraceRecord)
+
+            previousTraceRecord = newTraceRecord
+        }
+        
+        return newTraceRecords
     }
 }

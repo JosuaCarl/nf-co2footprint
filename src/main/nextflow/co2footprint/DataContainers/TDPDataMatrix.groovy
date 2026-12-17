@@ -26,14 +26,14 @@ class TDPDataMatrix extends DataMatrix {
      */
     static TDPDataMatrix readTdpDataMatrix() {
         return fromCsv(
-            Path.of(TDPDataMatrix.class.getResource('/cpu_tdp_data/CPU_TDP.csv').toURI())
+            Path.of(TDPDataMatrix.class.getResource('/tdp_data/TDP.csv').toURI())
         )
     }
 
     // Column IDs for TDP, physicalCoresID, and logicalCores
-    private final Object tdpID = 'tdp (W)'
-    private final Object physicalCoresID = 'physicalCores'
-    private final Object logicalCoresID = 'logicalCores'
+    static final Object tdpID = 'tdp (W)'
+    static final Object physicalCoresID = 'physicalCores'
+    static final Object logicalCoresID = 'logicalCores'
 
     // Fallback/default model name
     Object fallbackModel = 'default'

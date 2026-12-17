@@ -22,7 +22,7 @@ class CO2FootprintCalculatorTest extends Specification{
 
     @Shared
     TDPDataMatrix tdpDataMatrix = TDPDataMatrix.fromCsv(
-        Paths.get(this.class.getResource('/cpu_tdp_data/cpu_tdp_test.csv').toURI())
+        Paths.get(this.class.getResource('/tdp_data/tdp_test.csv').toURI())
     )
 
     @Shared

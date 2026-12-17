@@ -89,8 +89,8 @@ class CO2FootprintConfigTest extends Specification {
         given:
         // Create a real DataMatrix with missing columns
         def data = [[1], [2]]
-        def columnIndex = ['foo'] as LinkedHashSet
-        def rowIndex = [0, 1] as LinkedHashSet
+        def columnIndex = ['foo'] as Set
+        def rowIndex = [0, 1] as Set
         def matrix = new DataMatrix(data, columnIndex, rowIndex)
 
         when:

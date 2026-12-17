@@ -1,18 +1,10 @@
 package nextflow.co2footprint.DataContainers
 
-import groovy.transform.Canonical
 import groovy.util.logging.Slf4j
 import nextflow.co2footprint.Logging.Markers
 
 import java.nio.file.Path
 
-/**
- * A match onto the CI matrix with associated zone and ci value.
- */
-@Canonical class CIMatch {
-    String zone
-    Number value
-}
 
 /**
  * Structure for the carbon intensity (CI) values.
@@ -45,8 +37,8 @@ class CIDataMatrix extends DataMatrix {
      */
     CIDataMatrix(
             List<List> data = [],
-            LinkedHashSet<Object> columnIndex = [],
-            LinkedHashSet<Object> rowIndex = []
+            Set<Object> columnIndex = [],
+            Set<Object> rowIndex = []
     ) {
         super(data, columnIndex, rowIndex)
     }

@@ -14,7 +14,7 @@ interface Matrix {
     Object get(Object row, Object column, boolean rowRawIndex, boolean columnRawIndex)
 
     // Select method
-    Matrix select(LinkedHashSet<Object> rows, LinkedHashSet<Object> columns)
+    Matrix select(Set<Object> rows, Set<Object> columns)
 
     // Set methods
     void set(Object value, Object row, Object column, boolean rowRawIndex, boolean columnRawIndex)

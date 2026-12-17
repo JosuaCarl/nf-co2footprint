@@ -17,9 +17,38 @@ class DataMatrix implements Matrix {
     protected List<List<Object>> data = []
     // Column index mapping (column name -> index)
     protected BiMap<Object, Integer> columnIndex = [:] as BiMap
+    protected Object columnIndexName = null
     // Row index mapping (row name -> index)
     protected BiMap<Object, Integer> rowIndex = [:] as BiMap
+    protected Object rowIndexName = null
 
+    /**
+     * Constructor to initialize DataMatrix with data, columnIndex, and rowIndex.
+     * If no indices are provided, defaults to integer ranges.
+     *
+     * @param data        The data as a list of lists.
+     * @param columnIndex The column index as a LinkedHashSet.
+     * @param rowIndex    The row index as a LinkedHashSet.
+     * @param columnIndexName  A name for the column index.
+     * @param rowIndexName    A name for the row index.
+     */
+    DataMatrix(
+            List<List> data,
+            BiMap<Object, Integer> columnIndex,
+            BiMap<Object, Integer> rowIndex,
+            Object columnIndexName = null,
+            Object rowIndexName = null
+    ) throws IllegalStateException {
+        this.data = data
+        this.columnIndex = columnIndex
+        this.rowIndex = rowIndex
+        this.columnIndexName = columnIndexName
+        this.rowIndexName = rowIndexName
+
+        // Check integrity
+        assertIntegrity()
+    }
+    
     /**
      * Constructor to initialize DataMatrix with data, columnIndex, and rowIndex.
      * If no indices are provided, defaults to integer ranges.
@@ -29,26 +58,40 @@ class DataMatrix implements Matrix {
      * @param rowIndex    The row index as a LinkedHashSet.
      */
     DataMatrix(
-            List<List> data = [],
-            LinkedHashSet<Object> columnIndex = [],
-            LinkedHashSet<Object> rowIndex = []
+            List<List<Object>> data = [],
+            Set<Object> columnIndexSet = null,
+            Set<Object> rowIndexSet = null,
+            Object columnIndexName = null,
+            Object rowIndexName = null
     ) throws IllegalStateException  {
-        this.data = data
+        this(
+            data,
+            constructIndex(columnIndexSet, data.size() > 0 ? data[0]?.size() : 0),
+            constructIndex(rowIndexSet, data.size()),
+            columnIndexName,
+            rowIndexName
+        )
+    }
+    
+    static constructIndex(Set<Object> indexSet, Integer fallbackSize = null) {
+        indexSet ?= fallbackSize != null ? new IntRange(0, fallbackSize - 1) : []
+        
+        BiMap<Object, Integer> index = new BiMap<Object, Integer>()
+        indexSet.eachWithIndex { Object columnIdx, Integer i -> index.put(columnIdx, i) }
+        
+        return index
+    }
 
-        // Default the indices to integer ranges if not provided
-        if (!rowIndex && data.size() > 0) {
-            rowIndex = new IntRange(0, data.size() - 1)
-        }
-        if (!columnIndex && data.size() > 0 && data[0].size() > 0) {
-            columnIndex =  new IntRange(0, data[0].size() - 1)
-        }
-
-        // Add index into Map
-        rowIndex.eachWithIndex { Object rowIdx, Integer i -> this.rowIndex.put(rowIdx, i) }
-        columnIndex.eachWithIndex { Object columnIdx, Integer i -> this.columnIndex.put(columnIdx, i) }
-
-        // Check integrity
-        assertIntegrity()
+    DataMatrix copy(
+        List<List> data = null,
+        BiMap<Object, Integer> columnIndex = null,
+        BiMap<Object, Integer> rowIndex = null
+    ){
+        return new DataMatrix(
+            data == null ? this.data : data,
+            columnIndex == null ? this.columnIndex : columnIndex,
+            rowIndex == null ? this.rowIndex : rowIndex,
+        )
     }
 
     /**
@@ -59,79 +102,92 @@ class DataMatrix implements Matrix {
      * @param separator       Separator used in the CSV file (default is ',').
      * @param columnIndexPos  Position of the column index in the CSV file (default is 0).
      * @param rowIndexPos     Position of the row index in the CSV file (default is null).
-     * @param rowIndexColumn  Column name for the row index (default is null).
+     * @param rowIndexName    Column name for the row index (default is null).
      * @return                A DataMatrix object containing the data from the CSV file.
      */
     static DataMatrix fromCsv(
-        Path path, String separator = ',', Integer columnIndexPos = 0, Integer rowIndexPos = null,
-        Object rowIndexColumn = null
+        Path path, String separator = ',', Integer columnIndexPos = 0, Integer rowIndexPos = 0,
+        Object rowIndexName = null
     ) throws IOException {
-        List<String> lines = Files.readAllLines(path)
-
-        // Extract column index from the specified line (keep as LinkedHashSet to preserve your behavior)
-        LinkedHashSet<Object> columnIndex = columnIndexPos != null ? lines.remove(columnIndexPos).split(separator) : null
-
-        // Handle row index column if specified by position
-        if (rowIndexPos != null) {
-            rowIndexColumn = columnIndex[rowIndexPos]
-        }
-
-        // If rowIndexColumn is specified (either directly or derived), resolve its index and remove from header
-        if (rowIndexColumn != null) {
-            rowIndexPos = columnIndex.findIndexOf { it == rowIndexColumn } as Integer
-            if (rowIndexPos < 0) {
-                throw new IllegalArgumentException("Row index column '${rowIndexColumn}' not found in header ${columnIndex}")
-            }
-            // Remove by value (Set has no removeAt) — keeps your original semantics
-            columnIndex.remove(rowIndexColumn)
-        }
-
-        // Initialize row index and data (keep as LinkedHashSet for your behavior)
-        LinkedHashSet<Object> rowIndex = []
-        List<List<Object>> data = []
-
-        int start = 0
-        int end = 0
-
+        // Parse the input char by char to create first data structure
         boolean escaped = false // Track if we are inside a quoted field
-
-        // Parse each line of the CSV, handling quoted fields and separators
-        lines.each { String line ->
+        int charInt
+        StringBuilder blockCharacters = new StringBuilder()
+        String block = null
+        Object element = null
+        List<List<Object>> data = []
+        path.withReader({ Reader reader ->
             List<Object> row = []
-
-            line.eachWithIndex { String character, Integer i ->
-                end = i
-                if (character == separator && !escaped) {
-                    row.add(inferTypeOfString(line.substring(start, end)))
-                    start = i + 1
-                } else if (character == '"') {
+            Character character = null
+            while ( (charInt = reader.read()) != -1 ){
+                character = Character.valueOf(charInt as char)
+                if (character == '"'){
                     escaped = !escaped
                 }
-            }
-            row.add(inferTypeOfString(line.substring(start, end + 1)))
+                else if (character == separator && !escaped) {
+                    block = blockCharacters.toString()
+                    element = inferTypeOfString(block)
 
-            // Extract row index if specified
-            if (rowIndexPos != null) {
-                if (rowIndexPos < 0 || rowIndexPos >= row.size()) {
-                    throw new IllegalArgumentException("rowIndexPos ${rowIndexPos} out of bounds for row ${row}")
+                    // Reset element block
+                    blockCharacters = new StringBuilder()
+                    
+                    // Populate row
+                    row.add(element)
                 }
-                Object rowIdx = row[rowIndexPos]
-                row.removeAt(rowIndexPos)   // ✅ this is a List, so removeAt is correct
-                if (rowIndex.contains(rowIdx)) {
-                    log.warn("Duplicate row index detected: ${rowIdx}. Only the first occurrence will be used in the row index.")
-                }
-                rowIndex.add(rowIdx)
-            }
+                else if (character == '\n' && !escaped) {
+                    block = blockCharacters.toString()
+                    if(block.endsWith('\r')) {
+                        block = block.dropRight(1)
+                    }
+                    element = inferTypeOfString(block)
 
-            // Add row to data
-            data.add(row)
-            // Check if the line was properly closed
-            // If we are still escaped, it means the last quote was not closed
-            assert !escaped, "Unclosed quote in line: ${line}"
-            start = 0
+                    // Reset element block
+                    blockCharacters = new StringBuilder()
+
+                    // Populate row
+                    row.add(element)
+
+                    // Populate data with rows
+                    data.add(row)
+                    
+                    // Reset for new row
+                    row = []
+                }
+                else {
+                    // Append character 
+                    blockCharacters.append(character)
+                }
+            }
+            if (character != '\n') {
+                block = blockCharacters.toString()
+                element = inferTypeOfString(block)
+
+                // Populate last element of row
+                row.add(element)
+
+                // Populate data with rows
+                data.add(row)
+            }
+            assert !escaped, "Unclosed quote -> likely overpopulates last element"
+        })
+        
+        // Define indices
+        List<Object> columnIndexList = data.remove(columnIndexPos)
+        LinkedHashSet<Object> columnIndex = columnIndexList as LinkedHashSet
+        assert columnIndexList.size() == columnIndex.size(), "Row ${columnIndexPos} for column index contains duplicates: `${columnIndexList}`"
+
+        assert rowIndexPos != null || rowIndexName != null, "Specify one of `rowIndexPos` or `rowIndexName`."
+        if (rowIndexPos == null) {
+            rowIndexPos = columnIndexList.indexOf(rowIndexName)
+            assert rowIndexPos >= 0, "Row index column '${rowIndexName}' not found in header ${columnIndexList}"
         }
+        rowIndexName = columnIndex.remove(columnIndex[rowIndexPos])
 
-        return new DataMatrix(data, columnIndex, rowIndex)
+        List<Object> rowIndexList = data.collect( { List<Object> row -> row.remove(rowIndexPos) } )
+        LinkedHashSet<Object> rowIndex = rowIndexList as LinkedHashSet
+        assert rowIndexList.size() == rowIndex.size(), "Column ${rowIndexPos} for row index contains duplicates: `${rowIndexList}`"
+
+        return new DataMatrix(data, columnIndex, rowIndex, null, rowIndexName)
     }
 
      // --- Integrity checks ---
@@ -208,7 +264,7 @@ class DataMatrix implements Matrix {
     /**
      * Helper to collect index positions for a set of keys from a BiMap.
      */
-    private static List<Integer> collectIndices(LinkedHashSet<Object> keys, BiMap<Object, Integer> bimap) {
+    private static List<Integer> collectIndices(Set<Object> keys, BiMap<Object, Integer> bimap) {
         List<Integer> indices = keys.collect( { key -> bimap.getValue(key) } )
         indices.removeAll( { Integer it -> it == null })
         return indices
@@ -218,23 +274,23 @@ class DataMatrix implements Matrix {
      * Select only the specified rows from the DataMatrix.
      * Returns a new DataMatrix with the selected rows.
      */
-    private DataMatrix selectRows(LinkedHashSet<Object> rows){
+    private DataMatrix selectRows(Set<Object> rows){
         final List<Integer> iList = collectIndices(rows, this.rowIndex)
         List<List<Object>> data = this.data[iList]
 
-        return new DataMatrix(data, this.columnIndex.keySet() as LinkedHashSet, rows)
+        return new DataMatrix(data, this.columnIndex.keySet(), rows)
     }
 
     /**
      * Select only the specified columns from the DataMatrix.
      * Returns a new DataMatrix with the selected columns.
      */
-    private DataMatrix selectColumns(LinkedHashSet<Object> columns){
+    private DataMatrix selectColumns(Set<Object> columns){
         // Collect indices
         final List<Integer> iList = collectIndices(columns, this.columnIndex)
         List<List<Object>> data = this.data.collect { List<Object> row -> row[iList] }
 
-        return new DataMatrix(data, columns, this.rowIndex.keySet() as LinkedHashSet)
+        return new DataMatrix(data, columns, this.rowIndex.keySet())
     }
 
     /**
@@ -242,8 +298,8 @@ class DataMatrix implements Matrix {
      * If no rows or columns are specified, selects all.
      */
     DataMatrix select(
-            LinkedHashSet<Object> rows=null,
-            LinkedHashSet<Object> columns=null
+            Set<Object> rows=null,
+            Set<Object> columns=null
     ){
         rows = rows ?: this.rowIndex.keySet()
         columns = columns ?: this.columnIndex.keySet()
@@ -274,14 +330,14 @@ class DataMatrix implements Matrix {
     /**
      * Return the row keys in matrix order.
      */
-    LinkedHashSet getOrderedRowKeys() {
+    Set getOrderedRowKeys() {
         return this.rowIndex.valueSet().sort().collect { Integer i -> this.rowIndex.getKey(i)}
     }
 
     /**
      * Return the column keys in matrix order.
      */
-    LinkedHashSet getOrderedColumnKeys() {
+    Set getOrderedColumnKeys() {
         return this.columnIndex.valueSet().sort().collect { Integer i -> this.columnIndex.getKey(i)}
     }
 
@@ -359,22 +415,29 @@ class DataMatrix implements Matrix {
      * Save the matrix data as a CSV file.
      * Handles quoting of values containing the separator.
      */
-    void saveCsv(Path path, String separator=',') {
-        String csvString = ''
+    void saveCsv(Path path, String separator=',') {        
         BiMap<Object, Integer> sortedCols = this.columnIndex.sortByValues()
-        sortedCols.keySet().each { colIdx ->
-            csvString += separator + colIdx.toString()
-        }
-        csvString += '\n'
+        List<Object> header = sortedCols.keySet() as List<Object>
+        header.addFirst(rowIndexName)
+        
+        List<List<Object>> csvData = [header]
         this.data.eachWithIndex { List<Object> row, Integer i ->
-            csvString += this.rowIndex.getKey(i).toString()
-            row.each { element ->
-                String elementString =  element.toString()
-                elementString = elementString.contains(separator) ? "\"${elementString}\"" : elementString
-                csvString = csvString + "${separator}${elementString}"
-            }
-            csvString = csvString + '\n'
+            csvData.add([this.rowIndex.getKey(i)] + row)
         }
+        
+        csvData = csvData.collect({ List<Object> row ->
+            row.collect({ Object element ->
+                String elementString = element as String
+                if (elementString?.contains(separator) || elementString?.contains('\n')) {
+                    elementString = '"' + elementString + '"'
+                }
+                return elementString
+            })
+        })
+        
+        List<String> rowString = csvData.collect( { List<String> row -> row.join(separator) })
+        String csvString = rowString.join('\n')
+        
         final byte[] byteString = csvString.getBytes()
 
         Files.write(path, byteString)

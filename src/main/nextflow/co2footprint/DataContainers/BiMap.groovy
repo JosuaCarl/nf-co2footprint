@@ -12,15 +12,14 @@ class BiMap<K, V> {
     private final Map<K, V> keyToValueMap = new LinkedHashMap<>()
     private final Map<V, K> valueToKeyMap = new LinkedHashMap<>()
 
-    BiMap(Map<K,V> map = [:], List<K> keys = [], List<V> values = []) {
-        if (keys && values) {
-            assert  keys.size() == values.size()
-            assert  keys.unique() && values.unique()
-            for (int i = 0; i < keys.size(); i++) { this.put(keys[i], values[i]) }
-        }
-        else {
-            map.each { key, value -> this.put(key, value) }
-        }
+    BiMap(Map<K,V> map = [:]) {
+        map.each { key, value -> this.put(key, value) }
+    }
+
+    BiMap(List<K> keys, List<V> values) {
+        assert  keys.size() == values.size()
+        assert  keys.unique() && values.unique()
+        for (int i = 0; i < keys.size(); i++) { this.put(keys[i], values[i]) }
     }
 
     @Override
@@ -41,6 +40,18 @@ class BiMap<K, V> {
     {
         keyToValueMap.put(key, value)
         valueToKeyMap.put(value, key)
+    }
+    
+    // Replace a key with another one
+    void replaceKey(K oldKey, K newKey){
+        V value = removeByKey(oldKey)
+        put(newKey, value)
+    }
+    
+    // Replace a value with another one
+    void replaceValue(V oldValue, V newValue){
+        K key = removeByValue(oldValue)
+        put(key, newValue)
     }
 
     // method to get a value based on the key
@@ -112,14 +123,14 @@ class BiMap<K, V> {
         final List<V> values = valueToKeyMap.keySet().sort()
         final List<K> keys = values.collect { value -> valueToKeyMap[value]}
 
-        return new BiMap(null, keys, values)
+        return new BiMap(keys, values)
     }
 
     BiMap<K,V> sortByKeys() {
         final List<K> keys = keyToValueMap.keySet().sort()
         final List<V> values = keys.collect { key -> keyToValueMap[key]}
 
-        return new BiMap(null, keys, values)
+        return new BiMap(keys, values)
     }
 
     String toString() {
